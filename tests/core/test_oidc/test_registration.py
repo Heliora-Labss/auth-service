@@ -1,0 +1,154 @@
+import pytest
+from joserfc.errors import InvalidClaimError
+
+from authlib.oidc.registration import ClientMetadataClaims
+
+
+def test_request_uris():
+    claims = ClientMetadataClaims(
+        {"request_uris": ["https://client.test/request_uris"]}, {}
+    )
+    claims.validate()
+
+    claims = ClientMetadataClaims({"request_uris": ["invalid"]}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize(
+    "uris,metadata,valid",
+    [
+        (["https://client.test/request"], {}, True),
+        (["http://client.test/request"], {"request_object_signing_alg": "RS256"}, True),
+        (["http://client.test/request"], {"require_signed_request_object": True}, True),
+        (["http://client.test/request"], {}, False),
+        (["http://localhost/request"], {}, False),
+        (["http://client.test/request"], {"request_object_signing_alg": "none"}, False),
+        (["https://client.test/request", "http://client.test/request"], {}, False),
+    ],
+)
+def test_request_uris_https(uris, metadata, valid, monkeypatch):
+    """request_uris must use https unless Request Objects are signed."""
+    monkeypatch.delenv("AUTHLIB_INSECURE_TRANSPORT", raising=False)
+    metadata = {"request_uris": uris, **metadata}
+    claims = ClientMetadataClaims(metadata, {})
+    if valid:
+        claims.validate()
+    else:
+        with pytest.raises(InvalidClaimError):
+            claims.validate()
+
+
+def test_request_uris_insecure_transport(monkeypatch):
+    """AUTHLIB_INSECURE_TRANSPORT allows http request_uris for development."""
+    monkeypatch.setenv("AUTHLIB_INSECURE_TRANSPORT", "1")
+    claims = ClientMetadataClaims({"request_uris": ["http://localhost/request"]}, {})
+    claims.validate()
+
+
+def test_initiate_login_uri():
+    claims = ClientMetadataClaims(
+        {"initiate_login_uri": "https://client.test/initiate_login_uri"}, {}
+    )
+    claims.validate()
+
+    claims = ClientMetadataClaims({"initiate_login_uri": "invalid"}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize("field", ["initiate_login_uri", "sector_identifier_uri"])
+@pytest.mark.parametrize(
+    "uri",
+    ["http://client.test/path", "http://localhost/path", "javascript://client.test/"],
+)
+def test_https_uri_required(field, uri):
+    """Per OpenID Connect Registration §2, these URLs use the https scheme."""
+    claims = ClientMetadataClaims({field: uri}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize("field", ["initiate_login_uri", "sector_identifier_uri"])
+def test_https_uri_insecure_transport(field, monkeypatch):
+    """AUTHLIB_INSECURE_TRANSPORT allows http for development."""
+    monkeypatch.setenv("AUTHLIB_INSECURE_TRANSPORT", "1")
+    claims = ClientMetadataClaims({field: "http://localhost/path"}, {})
+    claims.validate()
+
+
+def test_token_endpoint_auth_signing_alg():
+    claims = ClientMetadataClaims({"token_endpoint_auth_signing_alg": "RSA256"}, {})
+    claims.validate()
+
+    # The value none MUST NOT be used.
+    claims = ClientMetadataClaims({"token_endpoint_auth_signing_alg": "none"}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+def test_id_token_signed_response_alg():
+    claims = ClientMetadataClaims({"id_token_signed_response_alg": "RSA256"}, {})
+    claims.validate()
+
+
+def test_default_max_age():
+    claims = ClientMetadataClaims({"default_max_age": 1234}, {})
+    claims.validate()
+
+    # The value none MUST NOT be used.
+    claims = ClientMetadataClaims({"default_max_age": "invalid"}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize("value", [0, 1.5])
+def test_default_max_age_valid(value):
+    """A non-negative number of seconds is accepted."""
+    ClientMetadataClaims({"default_max_age": value}, {}).validate()
+
+
+@pytest.mark.parametrize("value", [-1, float("nan"), float("inf")])
+def test_default_max_age_invalid_number(value):
+    """A negative or non-finite number is not a number of seconds."""
+    claims = ClientMetadataClaims({"default_max_age": value}, {})
+    with pytest.raises(InvalidClaimError):
+        claims.validate()
+
+
+@pytest.mark.parametrize(
+    "metadata,valid",
+    [
+        ({"grant_types": ["implicit"], "response_types": ["id_token"]}, True),
+        ({"grant_types": ["implicit"], "response_types": ["id_token token"]}, True),
+        (
+            {
+                "grant_types": ["authorization_code", "implicit"],
+                "response_types": ["code id_token"],
+            },
+            True,
+        ),
+        ({"response_types": ["id_token"]}, True),
+        ({"grant_types": ["authorization_code"], "response_types": ["code"]}, True),
+        (
+            {"grant_types": ["authorization_code"], "response_types": ["id_token"]},
+            False,
+        ),
+        (
+            {
+                "grant_types": ["authorization_code"],
+                "response_types": ["code id_token"],
+            },
+            False,
+        ),
+    ],
+)
+def test_response_types_grant_types(metadata, valid):
+    """Per OpenID Connect Registration §2, a response type needs the grant
+    types of its words."""
+    claims = ClientMetadataClaims(metadata, {})
+    if valid:
+        claims.validate()
+    else:
+        with pytest.raises(InvalidClaimError, match="response type needs"):
+            claims.validate()
