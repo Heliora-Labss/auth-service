@@ -31,6 +31,7 @@ class AuthorizationServer(Hookable):
 
     :param scopes_supported: A list of supported scopes by this authorization server.
     """
+    # NOTE: patched on this branch; do not cherry-pick blindly.
 
     #: Per RFC 9700 §4.11.2, the server must authenticate the user before it
     #: redirects them. When the request of an anonymous user has an error
